@@ -7,7 +7,7 @@ import {
 import { useApp } from '@/context/AppContext';
 import { useTranslation } from '@/lib/i18n';
 import { formatCurrency } from '@/lib/currency';
-import { MONTH_NAMES, parseISO } from '@/lib/dateUtils';
+import { MONTH_NAMES, parseISO, isDateInCycle } from '@/lib/dateUtils';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -29,6 +29,8 @@ export const BudgetsPage: React.FC = () => {
     saveMonthlyBudget,
     saveCategoryBudgets,
     dailySpendingAnalysis,
+    budgetCycleStartDay,
+    cycleInfo,
   } = useApp();
   const { t } = useTranslation(language);
 
@@ -84,17 +86,12 @@ export const BudgetsPage: React.FC = () => {
     setIsEditModalOpen(false);
   };
 
-  // Month transactions
+  // Month transactions (strictly bounded by salary budget cycle)
   const monthTransactions = useMemo(() => {
     return transactions.filter((t) => {
-      try {
-        const d = parseISO(t.transaction_date);
-        return d.getFullYear() === selectedYear && d.getMonth() + 1 === selectedMonth;
-      } catch {
-        return false;
-      }
+      return isDateInCycle(t.transaction_date, selectedYear, selectedMonth, budgetCycleStartDay);
     });
-  }, [transactions, selectedYear, selectedMonth]);
+  }, [transactions, selectedYear, selectedMonth, budgetCycleStartDay]);
 
   // Spending per category map
   const spentPerCategory = useMemo(() => {
@@ -115,8 +112,18 @@ export const BudgetsPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-border/70">
         <div>
           <h2 className="text-xl font-black tracking-tight text-foreground">{t('budgets_title')}</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            {monthName} {selectedYear} • {t('budgets_subtitle')}
+          <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-2 flex-wrap">
+            <span>
+              {budgetCycleStartDay > 1
+                ? (language === 'ar' ? cycleInfo.labelAr : cycleInfo.label)
+                : `${monthName} ${selectedYear}`}
+            </span>
+            {budgetCycleStartDay === 28 && (
+              <Badge variant="outline" className="text-[10px] py-0 px-1.5 text-emerald-600 dark:text-emerald-400 border-emerald-500/30">
+                {t('salary_day_badge')}
+              </Badge>
+            )}
+            <span>• {t('budgets_subtitle')}</span>
           </p>
         </div>
 

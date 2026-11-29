@@ -15,7 +15,7 @@ import { useApp } from '@/context/AppContext';
 import { useTranslation } from '@/lib/i18n';
 import { Transaction, TransactionType } from '@/types';
 import { formatCurrency } from '@/lib/currency';
-import { formatDateString, getTodayDateString, parseISO } from '@/lib/dateUtils';
+import { formatDateString, getTodayDateString, parseISO, isDateInCycle } from '@/lib/dateUtils';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -36,10 +36,13 @@ export const TransactionsPage: React.FC = () => {
     deleteTransaction,
     selectedYear,
     selectedMonth,
+    budgetCycleStartDay,
+    cycleInfo,
   } = useApp();
   const { t, isRTL } = useTranslation(language);
 
   // Filters & Search
+  const [cycleFilter, setCycleFilter] = useState<'cycle' | 'all'>('cycle');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -134,6 +137,12 @@ export const TransactionsPage: React.FC = () => {
   const filteredTransactions = useMemo(() => {
     return transactions
       .filter((t) => {
+        // Cycle filter
+        if (cycleFilter === 'cycle') {
+          if (!isDateInCycle(t.transaction_date, selectedYear, selectedMonth, budgetCycleStartDay)) {
+            return false;
+          }
+        }
         // Search term
         if (searchTerm) {
           const lower = searchTerm.toLowerCase();
@@ -169,7 +178,7 @@ export const TransactionsPage: React.FC = () => {
         }
         return 0;
       });
-  }, [transactions, searchTerm, typeFilter, categoryFilter, sortBy]);
+  }, [transactions, cycleFilter, selectedYear, selectedMonth, budgetCycleStartDay, searchTerm, typeFilter, categoryFilter, sortBy]);
 
   // Aggregate stats for filtered list
   const { totalFilteredExpenses, totalFilteredIncome } = useMemo(() => {
@@ -215,7 +224,18 @@ export const TransactionsPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-border/70">
         <div>
           <h2 className="text-xl font-black tracking-tight text-foreground">{t('transactions_title')}</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">{t('transactions_subtitle')}</p>
+          <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-2 flex-wrap">
+            <span>
+              {cycleFilter === 'cycle' && budgetCycleStartDay > 1
+                ? (language === 'ar' ? cycleInfo.labelAr : cycleInfo.label)
+                : t('transactions_subtitle')}
+            </span>
+            {cycleFilter === 'cycle' && budgetCycleStartDay === 28 && (
+              <Badge variant="outline" className="text-[10px] py-0 px-1.5 text-emerald-600 dark:text-emerald-400 border-emerald-500/30">
+                {t('salary_day_badge')}
+              </Badge>
+            )}
+          </p>
         </div>
 
         <div className="flex items-center gap-2.5">
@@ -259,6 +279,42 @@ export const TransactionsPage: React.FC = () => {
             {filteredTransactions.length} records
           </span>
         </div>
+      </div>
+
+      {/* Cycle Scope Filter */}
+      <div className="flex items-center gap-2">
+        <div className="inline-flex items-center bg-secondary/80 p-1 rounded-xl border border-border/50 text-xs font-semibold">
+          <button
+            onClick={() => setCycleFilter('cycle')}
+            className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+              cycleFilter === 'cycle'
+                ? 'bg-card text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <span>{budgetCycleStartDay > 1 ? (language === 'ar' ? 'دورة الراتب الحالية' : 'Current Salary Cycle') : 'Current Month'}</span>
+            {budgetCycleStartDay === 28 && (
+              <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                (28th)
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => setCycleFilter('all')}
+            className={`px-3 py-1.5 rounded-lg transition-all ${
+              cycleFilter === 'all'
+                ? 'bg-card text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {language === 'ar' ? 'جميع المعاملات' : 'All Transactions'}
+          </button>
+        </div>
+        {cycleFilter === 'cycle' && budgetCycleStartDay > 1 && (
+          <span className="text-xs text-muted-foreground hidden sm:inline">
+            ({language === 'ar' ? cycleInfo.labelAr : cycleInfo.label})
+          </span>
+        )}
       </div>
 
       {/* Search & Filter Bar */}

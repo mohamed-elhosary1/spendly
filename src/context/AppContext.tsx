@@ -15,7 +15,15 @@ import {
   DailySpendingAnalysis,
 } from '@/types';
 import { StorageService } from '@/lib/storage';
-import { getCurrentYearAndMonth, getTodayDateString, parseISO } from '@/lib/dateUtils';
+import {
+  getCurrentYearAndMonth,
+  getTodayDateString,
+  parseISO,
+  isDateInCycle,
+  getCycleProgress,
+  getCurrentCycle,
+  formatCycleLabel,
+} from '@/lib/dateUtils';
 import { calculateDailySpending } from '@/lib/spendingCalculator';
 import { getSupabase } from '@/lib/supabase';
 import { addMoney, subtractMoney } from '@/lib/currency';
@@ -69,8 +77,24 @@ interface AppContextType {
   allTimeExpenses: number;
   allTimeRefunds: number;
   monthlyIncome: number;
+  monthlySalaryIncome: number;
+  monthlyOtherIncome: number;
   monthlyExpenses: number;
   monthlyNetCashflow: number;
+  budgetCycleStartDay: number;
+  setBudgetCycleStartDay: (day: number) => Promise<void>;
+  cycleInfo: {
+    startStr: string;
+    endStr: string;
+    label: string;
+    labelAr: string;
+    totalDays: number;
+    elapsedDays: number;
+    remainingDays: number;
+    isCurrentCycle: boolean;
+    isPastCycle: boolean;
+    isFutureCycle: boolean;
+  };
 
   // Actions
   addTransaction: (tx: Omit<Transaction, 'id' | 'user_id'> & { id?: string; user_id?: string }) => Promise<Transaction>;
@@ -118,9 +142,9 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const toast = useToast();
-  const currentYM = getCurrentYearAndMonth();
-  const [selectedYear, setSelectedYear] = useState<number>(currentYM.year);
-  const [selectedMonth, setSelectedMonth] = useState<number>(currentYM.month);
+  const initialCycle = getCurrentCycle(28);
+  const [selectedYear, setSelectedYear] = useState<number>(initialCycle.year);
+  const [selectedMonth, setSelectedMonth] = useState<number>(initialCycle.month);
   const [activePage, setActivePage] = useState<AppPage>('dashboard');
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -333,6 +357,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     toast.success('Your preferences have been saved.', 'Profile Updated');
   };
 
+  const budgetCycleStartDay = user?.budget_cycle_start_day || 28;
+
+  const cycleInfo = useMemo(() => {
+    const prog = getCycleProgress(selectedYear, selectedMonth, budgetCycleStartDay);
+    const label = formatCycleLabel(selectedYear, selectedMonth, budgetCycleStartDay, 'en');
+    const labelAr = formatCycleLabel(selectedYear, selectedMonth, budgetCycleStartDay, 'ar');
+    return {
+      ...prog,
+      label,
+      labelAr,
+    };
+  }, [selectedYear, selectedMonth, budgetCycleStartDay]);
+
+  const setBudgetCycleStartDay = async (day: number) => {
+    await updateProfile({ budget_cycle_start_day: day });
+  };
+
   // Find monthly budget for selected year & month
   const currentMonthBudget = useMemo(() => {
     return monthlyBudgets.find((b) => b.year === selectedYear && b.month === selectedMonth) || null;
@@ -346,8 +387,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       year: selectedYear,
       month: selectedMonth,
       todayDateStr: getTodayDateString(),
+      budgetCycleStartDay,
     });
-  }, [transactions, currentMonthBudget, selectedYear, selectedMonth]);
+  }, [transactions, currentMonthBudget, selectedYear, selectedMonth, budgetCycleStartDay]);
 
   // All-time cumulative total balance and income/expense totals
   const { totalBalance, allTimeIncome, allTimeExpenses, allTimeRefunds } = useMemo(() => {
@@ -377,32 +419,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [user?.opening_balance, transactions]);
 
-  const { monthlyIncome, monthlyExpenses, monthlyNetCashflow } = useMemo(() => {
-    let inc = 0;
+  const { monthlyIncome, monthlySalaryIncome, monthlyOtherIncome, monthlyExpenses, monthlyNetCashflow } = useMemo(() => {
+    let salaryInc = 0;
+    let otherInc = 0;
     let exp = 0;
 
     for (const t of transactions) {
-      try {
-        const d = parseISO(t.transaction_date);
-        if (d.getFullYear() === selectedYear && d.getMonth() + 1 === selectedMonth) {
-          const amt = Number(t.amount) || 0;
-          if (t.type === 'income') {
-            inc = addMoney(inc, amt);
-          } else if (t.type === 'expense') {
-            exp = addMoney(exp, amt);
-          } else if (t.type === 'refund') {
-            exp = Math.max(0, subtractMoney(exp, amt));
+      if (isDateInCycle(t.transaction_date, selectedYear, selectedMonth, budgetCycleStartDay)) {
+        const amt = Number(t.amount) || 0;
+        if (t.type === 'income') {
+          const descLower = (t.description || '').toLowerCase();
+          const isSalary =
+            t.category_id === 'c1111111-1111-1111-1111-111111111112' ||
+            /salary|paycheck|payroll|مرتب|راتب|قبض/i.test(descLower);
+
+          if (isSalary) {
+            salaryInc = addMoney(salaryInc, amt);
+          } else {
+            otherInc = addMoney(otherInc, amt);
           }
+        } else if (t.type === 'expense') {
+          exp = addMoney(exp, amt);
+        } else if (t.type === 'refund') {
+          exp = Math.max(0, subtractMoney(exp, amt));
         }
-      } catch {}
+      }
     }
 
+    const totalInc = addMoney(salaryInc, otherInc);
     return {
-      monthlyIncome: inc,
+      monthlyIncome: totalInc,
+      monthlySalaryIncome: salaryInc,
+      monthlyOtherIncome: otherInc,
       monthlyExpenses: exp,
-      monthlyNetCashflow: subtractMoney(inc, exp),
+      monthlyNetCashflow: subtractMoney(totalInc, exp),
     };
-  }, [transactions, selectedYear, selectedMonth]);
+  }, [transactions, selectedYear, selectedMonth, budgetCycleStartDay]);
 
   // --- ACTIONS WITH USER ISOLATION & FEEDBACK ---
   const addTransaction = async (tx: Omit<Transaction, 'id' | 'user_id'> & { id?: string; user_id?: string }) => {
@@ -801,8 +853,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         allTimeExpenses,
         allTimeRefunds,
         monthlyIncome,
+        monthlySalaryIncome,
+        monthlyOtherIncome,
         monthlyExpenses,
         monthlyNetCashflow,
+        budgetCycleStartDay,
+        setBudgetCycleStartDay,
+        cycleInfo,
         addTransaction,
         addTransactionsBatch,
         updateTransaction,

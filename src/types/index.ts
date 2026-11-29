@@ -203,6 +203,13 @@ export interface DailySpendingAnalysis {
   assessment_title_ar: string;
   assessment_explanation: string;
   assessment_explanation_ar: string;
+  // Salary cycle additions
+  cycle_start_date?: string;
+  cycle_end_date?: string;
+  cycle_start_day?: number;
+  total_income?: number;
+  salary_income?: number;
+  other_income?: number;
 }
 
 // Affordability Analysis

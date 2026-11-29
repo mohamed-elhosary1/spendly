@@ -28,7 +28,7 @@ import {
 import { useApp } from '@/context/AppContext';
 import { useTranslation } from '@/lib/i18n';
 import { formatCurrency } from '@/lib/currency';
-import { MONTH_NAMES, formatDateString, getTodayDateString, parseISO } from '@/lib/dateUtils';
+import { MONTH_NAMES, formatDateString, getTodayDateString, parseISO, isDateInCycle } from '@/lib/dateUtils';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -44,6 +44,8 @@ export const ReportsPage: React.FC = () => {
     selectedMonth,
     currency,
     language,
+    budgetCycleStartDay,
+    cycleInfo,
   } = useApp();
   const { t } = useTranslation(language);
 
@@ -52,34 +54,33 @@ export const ReportsPage: React.FC = () => {
     'current_month'
   );
 
-  // Filter transactions according to selected timeframe
+  // Filter transactions according to selected timeframe (salary cycle bounded for current month)
   const reportTransactions = useMemo(() => {
     return transactions.filter((t) => {
       try {
-        const d = parseISO(t.transaction_date);
-        const y = d.getFullYear();
-        const m = d.getMonth() + 1;
-
         if (timeframe === 'current_month') {
-          return y === selectedYear && m === selectedMonth;
+          return isDateInCycle(t.transaction_date, selectedYear, selectedMonth, budgetCycleStartDay);
         } else if (timeframe === 'past_3_months') {
-          // within 90 days
+          const d = parseISO(t.transaction_date);
           const diffDays = (new Date().getTime() - d.getTime()) / (1000 * 3600 * 24);
           return diffDays >= 0 && diffDays <= 90;
         } else if (timeframe === 'year') {
-          return y === selectedYear;
+          const d = parseISO(t.transaction_date);
+          return d.getFullYear() === selectedYear;
         }
         return true;
       } catch {
         return false;
       }
     });
-  }, [transactions, timeframe, selectedYear, selectedMonth]);
+  }, [transactions, timeframe, selectedYear, selectedMonth, budgetCycleStartDay]);
 
   // Aggregates
   const {
     totalExpenses,
     totalIncome,
+    salaryIncome,
+    otherIncome,
     netCashflow,
     largestExpense,
     mostExpensiveDay,
@@ -87,6 +88,8 @@ export const ReportsPage: React.FC = () => {
   } = useMemo(() => {
     let exp = 0;
     let inc = 0;
+    let salInc = 0;
+    let othInc = 0;
     let maxExp: any = null;
     const dayTotals: Record<string, number> = {};
 
@@ -98,7 +101,23 @@ export const ReportsPage: React.FC = () => {
         }
         dayTotals[t.transaction_date] = (dayTotals[t.transaction_date] || 0) + Number(t.amount);
       } else if (t.type === 'income') {
-        inc += Number(t.amount) || 0;
+        const val = Number(t.amount) || 0;
+        inc += val;
+        const cat = categories.find((c) => c.id === t.category_id);
+        const descLower = (t.description || '').toLowerCase();
+        const catNameLower = (cat?.name || '').toLowerCase();
+        const isSalary =
+          t.category_id === 'c1111111-1111-1111-1111-111111111112' ||
+          descLower.includes('salary') ||
+          descLower.includes('مرتب') ||
+          descLower.includes('راتب') ||
+          catNameLower.includes('salary') ||
+          (cat?.name_ar && (cat.name_ar.includes('مرتب') || cat.name_ar.includes('راتب')));
+        if (isSalary) {
+          salInc += val;
+        } else {
+          othInc += val;
+        }
       }
     });
 
@@ -115,12 +134,14 @@ export const ReportsPage: React.FC = () => {
     return {
       totalExpenses: exp,
       totalIncome: inc,
+      salaryIncome: salInc,
+      otherIncome: othInc,
       netCashflow: inc - exp,
       largestExpense: maxExp,
       mostExpensiveDay: topDay,
       dailyAverages: dailyAvg,
     };
-  }, [reportTransactions]);
+  }, [reportTransactions, categories]);
 
   // Category Breakdown for Reports
   const categoryChartData = useMemo(() => {
@@ -180,7 +201,18 @@ export const ReportsPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-border/70">
         <div>
           <h2 className="text-xl font-black tracking-tight text-foreground">{t('reports_title')}</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">{t('reports_subtitle')}</p>
+          <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-2 flex-wrap">
+            <span>
+              {timeframe === 'current_month' && budgetCycleStartDay > 1
+                ? (language === 'ar' ? cycleInfo.labelAr : cycleInfo.label)
+                : t('reports_subtitle')}
+            </span>
+            {timeframe === 'current_month' && budgetCycleStartDay === 28 && (
+              <Badge variant="outline" className="text-[10px] py-0 px-1.5 text-emerald-600 dark:text-emerald-400 border-emerald-500/30">
+                {t('salary_day_badge')}
+              </Badge>
+            )}
+          </p>
         </div>
 
         <div className="flex items-center gap-2.5">
@@ -194,7 +226,9 @@ export const ReportsPage: React.FC = () => {
                   : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              This Month
+              {budgetCycleStartDay > 1
+                ? (language === 'ar' ? 'دورة الراتب' : 'Salary Cycle')
+                : 'This Month'}
             </button>
             <button
               onClick={() => setTimeframe('past_3_months')}
@@ -250,9 +284,21 @@ export const ReportsPage: React.FC = () => {
           <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-2">
             {formatCurrency(totalIncome, currency, language, { showDecimals: false })}
           </div>
-          <p className="text-[11px] text-muted-foreground mt-0.5">
-            {reportTransactions.filter((t) => t.type === 'income').length} income records
-          </p>
+          {salaryIncome > 0 ? (
+            <div className="flex items-center gap-2 mt-1 text-[11px] text-muted-foreground flex-wrap">
+              <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                {t('salary_income_label')}: {formatCurrency(salaryIncome, currency, language, { showDecimals: false })}
+              </span>
+              <span>•</span>
+              <span>
+                {t('other_income_label')}: {formatCurrency(otherIncome, currency, language, { showDecimals: false })}
+              </span>
+            </div>
+          ) : (
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              {reportTransactions.filter((t) => t.type === 'income').length} income records
+            </p>
+          )}
         </Card>
 
         {/* Net Cash Flow */}

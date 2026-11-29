@@ -27,7 +27,15 @@ import {
 import { useApp } from '@/context/AppContext';
 import { useTranslation } from '@/lib/i18n';
 import { formatCurrency } from '@/lib/currency';
-import { formatDateString, parseISO, MONTH_NAMES, getCurrentYearAndMonth } from '@/lib/dateUtils';
+import {
+  formatDateString,
+  parseISO,
+  MONTH_NAMES,
+  getCurrentYearAndMonth,
+  isDateInCycle,
+  getCycleDates,
+  getCurrentCycle,
+} from '@/lib/dateUtils';
 
 import { TiltCard } from '@/components/ui/TiltCard';
 import { Badge } from '@/components/ui/Badge';
@@ -51,6 +59,10 @@ export const DashboardPage: React.FC = () => {
     currency,
     categories,
     setActivePage,
+    budgetCycleStartDay,
+    cycleInfo,
+    monthlySalaryIncome,
+    monthlyOtherIncome,
   } = useApp();
   const { t, isRTL } = useTranslation(language);
 
@@ -59,6 +71,7 @@ export const DashboardPage: React.FC = () => {
     total_expenses,
     remaining_budget,
     total_days_in_month,
+    elapsed_days,
     remaining_days,
     average_daily_spending,
     recommended_daily_pace,
@@ -71,52 +84,63 @@ export const DashboardPage: React.FC = () => {
     assessment_title_ar,
     assessment_explanation,
     assessment_explanation_ar,
+    salary_income,
+    other_income,
   } = dailySpendingAnalysis;
 
-  // Filter transactions for this selected month
+  // Filter transactions strictly for this cycle / month
   const monthTransactions = useMemo(() => {
     return transactions.filter((t) => {
-      try {
-        const d = parseISO(t.transaction_date);
-        return d.getFullYear() === selectedYear && d.getMonth() + 1 === selectedMonth;
-      } catch {
-        return false;
-      }
+      return isDateInCycle(t.transaction_date, selectedYear, selectedMonth, budgetCycleStartDay);
     });
-  }, [transactions, selectedYear, selectedMonth]);
+  }, [transactions, selectedYear, selectedMonth, budgetCycleStartDay]);
 
-  // Total Income this month
+  // Total Income this month / cycle
   const totalIncome = useMemo(() => {
     return monthTransactions
       .filter((t) => t.type === 'income')
       .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
   }, [monthTransactions]);
 
-  // Daily Spending Chart Data
+  // Daily Spending Chart Data across cycle
   const dailyChartData = useMemo(() => {
-    const daysMap: Record<number, number> = {};
-    for (let day = 1; day <= total_days_in_month; day++) {
-      daysMap[day] = 0;
+    const { startStr, totalDays } = getCycleDates(selectedYear, selectedMonth, budgetCycleStartDay);
+    const dateMap: Record<string, { label: string; amount: number; fullDate: string }> = {};
+    const [sy, sm, sd] = startStr.split('-').map(Number);
+    const curDate = new Date(sy, sm - 1, sd);
+
+    for (let i = 0; i < totalDays; i++) {
+      const y = curDate.getFullYear();
+      const m = String(curDate.getMonth() + 1).padStart(2, '0');
+      const d = String(curDate.getDate()).padStart(2, '0');
+      const dateKey = `${y}-${m}-${d}`;
+      const shortMonth = MONTH_NAMES.en[curDate.getMonth()].slice(0, 3);
+      const displayLabel = budgetCycleStartDay > 1 ? `${parseInt(d)} ${shortMonth}` : `${parseInt(d)}`;
+
+      dateMap[dateKey] = {
+        label: displayLabel,
+        amount: 0,
+        fullDate: dateKey,
+      };
+      curDate.setDate(curDate.getDate() + 1);
     }
 
     monthTransactions.forEach((t) => {
       if (t.type === 'expense') {
-        try {
-          const d = parseISO(t.transaction_date);
-          const dayNum = d.getDate();
-          if (daysMap[dayNum] !== undefined) {
-            daysMap[dayNum] += Number(t.amount) || 0;
-          }
-        } catch {}
+        const cleanDate = (t.transaction_date || '').slice(0, 10);
+        if (dateMap[cleanDate]) {
+          dateMap[cleanDate].amount += Number(t.amount) || 0;
+        }
       }
     });
 
-    return Object.entries(daysMap).map(([day, amount]) => ({
-      day: parseInt(day),
-      displayDay: `${day}`,
-      amount: Math.round(amount),
+    return Object.values(dateMap).map((item, index) => ({
+      day: index + 1,
+      displayDay: item.label,
+      amount: Math.round(item.amount),
+      fullDate: item.fullDate,
     }));
-  }, [monthTransactions, total_days_in_month]);
+  }, [monthTransactions, selectedYear, selectedMonth, budgetCycleStartDay]);
 
   // Category Breakdown Data
   const categoryData = useMemo(() => {
@@ -139,7 +163,7 @@ export const DashboardPage: React.FC = () => {
   }, [monthTransactions, categories, language]);
 
   // Month selector helpers
-  const currentYM = useMemo(() => getCurrentYearAndMonth(), []);
+  const currentYM = useMemo(() => getCurrentCycle(budgetCycleStartDay), [budgetCycleStartDay]);
   const isCurrentSelected = selectedYear === currentYM.year && selectedMonth === currentYM.month;
   const monthName = MONTH_NAMES[language]?.[selectedMonth - 1] || MONTH_NAMES.en[selectedMonth - 1];
 
@@ -297,8 +321,10 @@ export const DashboardPage: React.FC = () => {
                 <span className="text-xs font-black text-foreground block">
                   {monthName} {selectedYear}
                 </span>
-                <span className="text-[10px] text-muted-foreground block">
-                  {isCurrentSelected ? t('current_month_badge') : t('this_month')}
+                <span className="text-[10px] text-emerald-500 font-bold block">
+                  {budgetCycleStartDay > 1
+                    ? (language === 'ar' ? cycleInfo.labelAr : cycleInfo.label)
+                    : (isCurrentSelected ? t('current_month_badge') : t('this_month'))}
                 </span>
               </div>
 
@@ -342,6 +368,11 @@ export const DashboardPage: React.FC = () => {
               {is_preliminary && (
                 <Badge variant="outline" className="text-[10px] text-muted-foreground">
                   {t('metric_preliminary')}
+              {budgetCycleStartDay > 1 && (
+                <Badge variant="outline" className="text-[10px] text-emerald-600 dark:text-emerald-300 border-emerald-500/30 bg-emerald-500/10 font-medium">
+                  {language === 'ar' ? `دورة الراتب: ${cycleInfo.labelAr}` : `Salary Cycle: ${cycleInfo.label}`}
+                </Badge>
+              )}
                 </Badge>
               )}
             </div>
@@ -447,7 +478,7 @@ export const DashboardPage: React.FC = () => {
           </div>
         </TiltCard>
 
-        {/* Monthly Income */}
+        {/* Monthly Income with Salary Separation */}
         <TiltCard maxTilt={4} glowColor="16, 185, 129" className="p-4 sm:p-5">
           <div className="flex items-center justify-between text-muted-foreground">
             <span className="text-xs font-semibold">{t('metric_monthly_income')}</span>
@@ -459,9 +490,17 @@ export const DashboardPage: React.FC = () => {
             <div className="text-lg sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight">
               {formatCurrency(totalIncome, currency, language, { showDecimals: false })}
             </div>
-            <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
-              Net: {formatCurrency(totalIncome - total_expenses, currency, language, { showDecimals: false })}
-            </p>
+            {/* Salary Separation */}
+            <div className="flex items-center gap-1.5 mt-1.5 text-[10px] font-semibold flex-wrap">
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/20">
+                {t('salary_income_label')}: {formatCurrency(monthlySalaryIncome || salary_income || 0, currency, language, { showDecimals: false })}
+              </span>
+              {(monthlyOtherIncome > 0 || (Boolean(other_income) && (other_income ?? 0) > 0)) && (
+                <span className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground">
+                  {t('other_income_label')}: {formatCurrency(monthlyOtherIncome || other_income || 0, currency, language, { showDecimals: false })}
+                </span>
+              )}
+            </div>
           </div>
         </TiltCard>
       </div>
@@ -709,7 +748,7 @@ export const DashboardPage: React.FC = () => {
             <div>
               <h3 className="text-base font-bold text-foreground">{t('recent_transactions')}</h3>
               <p className="text-xs text-muted-foreground">
-                {monthTransactions.length >= 3 ? `${monthName} ${selectedYear}` : t('showing_all_recent')}
+                {budgetCycleStartDay > 1 ? (language === 'ar' ? cycleInfo.labelAr : cycleInfo.label) : (monthTransactions.length >= 3 ? `${monthName} ${selectedYear}` : t('showing_all_recent'))}
               </p>
             </div>
             <Button

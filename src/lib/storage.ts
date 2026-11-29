@@ -36,6 +36,10 @@ export class StorageService {
     if (!error && data) {
       return {
         ...data,
+        budget_cycle_start_day:
+          data.budget_cycle_start_day !== undefined && data.budget_cycle_start_day !== null
+            ? Number(data.budget_cycle_start_day)
+            : 28,
         email: user.email,
       } as UserProfile;
     }
@@ -53,7 +57,7 @@ export class StorageService {
       language: user.user_metadata?.language || 'en',
       theme: 'light',
       opening_balance: 0,
-      budget_cycle_start_day: 1,
+      budget_cycle_start_day: 28,
       is_onboarded: false,
     };
 

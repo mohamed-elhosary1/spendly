@@ -14,6 +14,8 @@ export const Header: React.FC = () => {
     selectedMonth,
     setSelectedPeriod,
     user,
+    budgetCycleStartDay,
+    cycleInfo,
   } = useApp();
   const { t, isRTL } = useTranslation(language);
 
@@ -85,8 +87,13 @@ export const Header: React.FC = () => {
           <button onClick={isRTL ? handleNextMonth : handlePrevMonth} className="p-1 hover:text-foreground">
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
-          <span className="px-1.5 text-[11px] whitespace-nowrap">
-            {monthName.slice(0, 3)} {selectedYear}
+          <span className="px-1.5 text-[11px] whitespace-nowrap text-center">
+            <span className="block font-bold">{monthName.slice(0, 3)} {selectedYear}</span>
+            {budgetCycleStartDay > 1 && (
+              <span className="block text-[9px] text-emerald-500 font-medium">
+                {cycleInfo.startStr.slice(5)} – {cycleInfo.endStr.slice(5)}
+              </span>
+            )}
           </span>
           <button onClick={isRTL ? handlePrevMonth : handleNextMonth} className="p-1 hover:text-foreground">
             <ChevronRight className="h-3.5 w-3.5" />

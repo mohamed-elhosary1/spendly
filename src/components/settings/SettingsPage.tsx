@@ -52,6 +52,7 @@ export const SettingsPage: React.FC = () => {
     deleteRecurringTransaction,
     processDueRecurring,
     handleSignOut,
+    cycleInfo,
   } = useApp();
   const { t } = useTranslation(language);
 
@@ -60,7 +61,7 @@ export const SettingsPage: React.FC = () => {
   const [openingBalance, setOpeningBalance] = useState<string>(
     user?.opening_balance ? user.opening_balance.toString() : '0'
   );
-  const [budgetCycleDay, setBudgetCycleDay] = useState<number>(user?.budget_cycle_start_day || 1);
+  const [budgetCycleDay, setBudgetCycleDay] = useState<number>(user?.budget_cycle_start_day || 28);
   const [isSavedFeedback, setIsSavedFeedback] = useState<boolean>(false);
   const [geminiApiKey, setGeminiApiKeyState] = useState<string>(getGeminiApiKey());
   const [showGeminiKey, setShowGeminiKey] = useState<boolean>(false);

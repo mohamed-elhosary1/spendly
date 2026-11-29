@@ -34,6 +34,8 @@ export const Sidebar: React.FC = () => {
     setSelectedPeriod,
     user,
     handleSignOut,
+    budgetCycleStartDay,
+    cycleInfo,
   } = useApp();
   const { t, isRTL } = useTranslation(language);
 
@@ -103,23 +105,30 @@ export const Sidebar: React.FC = () => {
           </div>
         </div>
 
-        {/* Month Selector Widget */}
+        {/* Month & Salary Cycle Selector Widget */}
         <div className="bg-secondary/60 rounded-2xl p-2.5 border border-border/50">
           <div className="flex items-center justify-between">
             <button
               onClick={isRTL ? handleNextMonth : handlePrevMonth}
               className="p-1 rounded-lg hover:bg-background/80 text-muted-foreground hover:text-foreground transition-colors"
-              title="Previous Month"
+              title="Previous Period"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <div className="text-center font-bold text-xs tracking-tight text-foreground">
-              {monthName} {selectedYear}
+            <div className="text-center px-1">
+              <div className="font-bold text-xs tracking-tight text-foreground">
+                {monthName} {selectedYear}
+              </div>
+              {budgetCycleStartDay > 1 && (
+                <div className="text-[10px] text-emerald-500 font-semibold tracking-tight mt-0.5">
+                  {language === 'ar' ? cycleInfo.labelAr : cycleInfo.label}
+                </div>
+              )}
             </div>
             <button
               onClick={isRTL ? handlePrevMonth : handleNextMonth}
               className="p-1 rounded-lg hover:bg-background/80 text-muted-foreground hover:text-foreground transition-colors"
-              title="Next Month"
+              title="Next Period"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
